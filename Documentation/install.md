@@ -22,7 +22,7 @@ Tagged releases are published on the [GitHub releases page](https://github.com/j
 ship it yet: the upstream pull requests ([libsdl-org/SDL#15651](https://github.com/libsdl-org/SDL/pull/15651),
 [thatcosmonaut/SDL#247](https://github.com/thatcosmonaut/SDL/pull/247)) are stalled. The `ObjectivelyGPU` tag in
 [jdolan/SDL](https://github.com/jdolan/SDL) carries an SDL release plus that API, Metal and Vulkan
-implementations of it, and D3D12 stubs. The tag currently points at branch `objectivelygpu-3.4.18`: SDL 3.4.18
+implementations of it, and D3D12 stubs. The tag currently points at branch `objectivelygpu-3.4.20`: SDL 3.4.20
 and the query commits.
 
 ObjectivelyGPU and the applications that use its occlusion queries, such as [Quetoo](https://github.com/jdolan/quetoo),
@@ -89,7 +89,7 @@ done
 #### Verify the installation
 
 ```sh
-pkg-config --modversion --variable=libdir sdl3            # 3.4.18 and /usr/local/lib
+pkg-config --modversion --variable=libdir sdl3            # 3.4.20 and /usr/local/lib
 nm -gU /usr/local/lib/libSDL3.0.dylib | grep SDL_CreateGPUQueryPool
 otool -L /usr/local/lib/libObjectivelyGPU.dylib | grep SDL3  # after `make install`
 DYLD_PRINT_LIBRARIES=1 ./your-program 2>&1 | grep SDL3     # exactly one libSDL3, from /usr/local/lib
