@@ -23,6 +23,8 @@
 
 #pragma once
 
+#include <SDL3/SDL_surface.h>
+
 #include <Objectively/Object.h>
 
 #include <ObjectivelyGPU/Types.h>
@@ -36,6 +38,7 @@ typedef struct CommandBuffer CommandBuffer;
 typedef struct CopyPass CopyPass;
 typedef struct CopyPassInterface CopyPassInterface;
 typedef struct QueryPool QueryPool;
+typedef struct Texture Texture;
 
 /**
  * @brief A scoped copy pass for uploading CPU data and copying GPU resources.
@@ -48,6 +51,17 @@ typedef struct QueryPool QueryPool;
  *   CopyPass *copy = $(commands, beginCopyPass);
  *   $(copy, uploadBuffer, &src, &dst, false);
  *   release(copy);  // ends the pass
+ * @endcode
+ *
+ * A surface download is completed by the fence returned when the containing
+ * command buffer is submitted:
+ *
+ * @code
+ *   $(copy, downloadSurface, texture, surface);
+ *   release(copy);
+ *   Fence *fence = $(commands, submitAndFence);
+ *   $(fence, wait);  // surface is now readable
+ *   release(fence);
  * @endcode
  *
  * @extends Object
@@ -132,6 +146,20 @@ struct CopyPassInterface {
    * @memberof CopyPass
    */
   void (*downloadQueryResults)(const CopyPass *self, QueryPool *pool, Uint32 firstQuery, Uint32 count, const SDL_GPUTransferBufferLocation *dst);
+
+  /**
+   * @fn void CopyPass::downloadSurface(const CopyPass *self, const Texture *texture, SDL_Surface *surface)
+   * @brief Downloads a texture into an SDL surface.
+   * @details Records the download in this copy pass. The surface is populated only after the
+   * containing command buffer is submitted and its fence signals. The caller must keep @p surface
+   * alive and must submit with `CommandBuffer::submitAndFence`; plain `submit` cannot complete a
+   * surface download.
+   * @param self The CopyPass.
+   * @param texture The source texture. Its R8G8B8A8_UNORM or B8G8R8A8_UNORM format is supported.
+   * @param surface The destination surface. Its dimensions define the downloaded region.
+   * @memberof CopyPass
+   */
+  void (*downloadSurface)(const CopyPass *self, const Texture *texture, SDL_Surface *surface);
 
   /**
    * @fn CopyPass *CopyPass::init(CopyPass *self, CommandBuffer *commands, SDL_GPUCopyPass *pass)
