@@ -22,7 +22,6 @@
  */
 
 #include <assert.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "CommandBuffer.h"
@@ -116,6 +115,13 @@ static void downloadQueryResults(const CopyPass *self, QueryPool *pool, Uint32 f
 }
 
 /**
+ * @brief Releases the staging buffer of a SurfaceDownload as it is removed from its Vector.
+ */
+static void releaseSurfaceDownload(ident element) {
+  release(((SurfaceDownload *) element)->transferBuffer);
+}
+
+/**
  * @fn void CopyPass::downloadSurface(const CopyPass *self, const Texture *texture, SDL_Surface *surface)
  * @memberof CopyPass
  */
@@ -157,21 +163,18 @@ static void downloadSurface(const CopyPass *self, const Texture *texture, SDL_Su
       .rows_per_layer = height,
     });
 
-  if (self->commands->numSurfaceDownloads == self->commands->surfaceDownloadsCapacity) {
-    self->commands->surfaceDownloadsCapacity = self->commands->surfaceDownloadsCapacity
-      ? self->commands->surfaceDownloadsCapacity * 2 : 1;
-    self->commands->surfaceDownloads = realloc(self->commands->surfaceDownloads,
-      self->commands->surfaceDownloadsCapacity * sizeof(*self->commands->surfaceDownloads));
-    GPU_Assert(self->commands->surfaceDownloads, "realloc");
+  if (self->commands->surfaceDownloads == NULL) {
+    self->commands->surfaceDownloads = $(alloc(Vector), initWithSize, sizeof(SurfaceDownload));
+    self->commands->surfaceDownloads->destroy = releaseSurfaceDownload;
   }
 
-  self->commands->surfaceDownloads[self->commands->numSurfaceDownloads++] = (SurfaceDownload) {
+  $(self->commands->surfaceDownloads, add, &(SurfaceDownload) {
     .surface = surface,
     .format = texture->format,
     .height = height,
     .transferBuffer = transferBuffer,
     .width = width,
-  };
+  });
 }
 
 /**

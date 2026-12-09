@@ -27,6 +27,7 @@
 #include <SDL3/SDL_surface.h>
 
 #include <Objectively/Object.h>
+#include <Objectively/Vector.h>
 
 #include <ObjectivelyGPU/Types.h>
 
@@ -94,17 +95,10 @@ struct Fence {
   RenderDevice *device;
 
   /**
-   * @brief Surface downloads completed when this fence signals.
+   * @brief The SurfaceDownloads to complete when this fence signals, or `NULL` once complete.
    * @private
    */
-  Uint32 numSurfaceDownloads;
-  SurfaceDownload *surfaceDownloads;
-
-  /**
-   * @brief Whether surface downloads have been copied to their destinations.
-   * @private
-   */
-  bool surfaceDownloadsComplete;
+  Vector *surfaceDownloads;
 };
 
 /**
@@ -118,18 +112,17 @@ struct FenceInterface {
   ObjectInterface objectInterface;
 
   /**
-   * @fn Fence *Fence::initWithDevice(Fence *self, RenderDevice *device, SDL_GPUFence *fence, SurfaceDownload *surfaceDownloads, Uint32 numSurfaceDownloads)
+   * @fn Fence *Fence::initWithDevice(Fence *self, RenderDevice *device, SDL_GPUFence *fence, Vector *surfaceDownloads)
    * @brief Initializes this Fence, wrapping an `SDL_GPUFence` returned by `CommandBuffer::submitAndFence`.
    * @details This is the designated initializer.
    * @param self The Fence.
    * @param device The RenderDevice used to query, wait on, and release the fence. Retained.
    * @param fence The `SDL_GPUFence` to wrap. Owned by the returned Fence.
-   * @param surfaceDownloads Surface downloads owned by the returned Fence, or `NULL`.
-   * @param numSurfaceDownloads Number of entries in @p surfaceDownloads.
+   * @param surfaceDownloads The SurfaceDownloads to complete when the fence signals, or `NULL`. Retained.
    * @return The initialized Fence, or `NULL` on error.
    * @memberof Fence
    */
-  Fence *(*initWithDevice)(Fence *self, RenderDevice *device, SDL_GPUFence *fence, SurfaceDownload *surfaceDownloads, Uint32 numSurfaceDownloads);
+  Fence *(*initWithDevice)(Fence *self, RenderDevice *device, SDL_GPUFence *fence, Vector *surfaceDownloads);
 
   /**
    * @fn bool Fence::query(const Fence *self)

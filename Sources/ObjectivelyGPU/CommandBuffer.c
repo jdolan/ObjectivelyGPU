@@ -22,7 +22,6 @@
  */
 
 #include <assert.h>
-#include <stdlib.h>
 
 #include "CommandBuffer.h"
 #include "ComputePass.h"
@@ -37,21 +36,6 @@
 #pragma mark - Object
 
 /**
- * @brief Releases surface-download staging buffers that will not be submitted.
- */
-static void clearSurfaceDownloads(CommandBuffer *self) {
-
-  for (Uint32 i = 0; i < self->numSurfaceDownloads; i++) {
-    self->surfaceDownloads[i].transferBuffer = release(self->surfaceDownloads[i].transferBuffer);
-  }
-
-  free(self->surfaceDownloads);
-  self->surfaceDownloads = NULL;
-  self->numSurfaceDownloads = 0;
-  self->surfaceDownloadsCapacity = 0;
-}
-
-/**
  * @see Object::dealloc(Object *)
  */
 static void dealloc(Object *self) {
@@ -60,7 +44,6 @@ static void dealloc(Object *self) {
 
   GPU_Assert(!this->pass, "command buffer released with an open pass");
   GPU_Assert(this->submitted, "command buffer released without submit or cancel");
-  GPU_Assert(!this->numSurfaceDownloads, "command buffer released with pending surface downloads");
 
   super(Object, self, dealloc);
 }
@@ -189,7 +172,7 @@ static bool cancel(CommandBuffer *self) {
   GPU_Assert(ok, "SDL_CancelGPUCommandBuffer");
 
   self->submitted = true;
-  clearSurfaceDownloads(self);
+  self->surfaceDownloads = release(self->surfaceDownloads);
 
   return ok;
 }
@@ -286,7 +269,7 @@ static bool submit(CommandBuffer *self) {
 
   GPU_Assert(!self->submitted, "command buffer already submitted");
   GPU_Assert(!self->pass, "cannot submit with an open pass");
-  GPU_Assert(!self->numSurfaceDownloads, "surface downloads require submitAndFence");
+  GPU_Assert(!self->surfaceDownloads, "surface downloads require submitAndFence");
 
   const bool ok = SDL_SubmitGPUCommandBuffer(self->commands);
   GPU_Assert(ok, "SDL_SubmitGPUCommandBuffer");
@@ -310,12 +293,9 @@ static Fence *submitAndFence(CommandBuffer *self) {
 
   self->submitted = true;
 
-  Fence *result = $(alloc(Fence), initWithDevice, self->device, fence,
-                    self->surfaceDownloads, self->numSurfaceDownloads);
+  Fence *result = $(alloc(Fence), initWithDevice, self->device, fence, self->surfaceDownloads);
 
-  self->surfaceDownloads = NULL;
-  self->numSurfaceDownloads = 0;
-  self->surfaceDownloadsCapacity = 0;
+  self->surfaceDownloads = release(self->surfaceDownloads);
 
   return result;
 }

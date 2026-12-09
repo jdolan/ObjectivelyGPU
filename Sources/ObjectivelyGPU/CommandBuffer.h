@@ -116,13 +116,13 @@ struct CommandBuffer {
   bool submitted;
 
   /**
-   * @brief Surface downloads recorded in this command buffer.
+   * @brief The SurfaceDownloads recorded in this command buffer, or `NULL`.
+   * @details Created by the first `CopyPass::downloadSurface`, and handed to the Fence that
+   *   `submitAndFence` returns.
    * @private
    */
-  Uint32 numSurfaceDownloads;
-  Uint32 surfaceDownloadsCapacity;
-  SurfaceDownload *surfaceDownloads;
-  
+  Vector *surfaceDownloads;
+
   /**
    * @brief User data.
    */

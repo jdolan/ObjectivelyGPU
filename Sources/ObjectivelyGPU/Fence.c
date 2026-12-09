@@ -22,7 +22,6 @@
  */
 
 #include <assert.h>
-#include <stdlib.h>
 
 #include "Fence.h"
 #include "RenderDevice.h"
@@ -33,17 +32,17 @@
 #pragma mark - Object
 
 /**
- * @brief Converts completed surface downloads into their destination surfaces.
+ * @brief Copies this Fence's completed surface downloads into their destination surfaces.
  */
 static void completeSurfaceDownloads(Fence *self) {
 
-  if (self->surfaceDownloadsComplete) {
+  if (self->surfaceDownloads == NULL) {
     return;
   }
 
-  for (Uint32 i = 0; i < self->numSurfaceDownloads; i++) {
+  for (size_t i = 0; i < self->surfaceDownloads->count; i++) {
 
-    SurfaceDownload *download = &self->surfaceDownloads[i];
+    const SurfaceDownload *download = VectorElement(self->surfaceDownloads, SurfaceDownload, i);
     const SDL_PixelFormat format =
       download->format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
       ? SDL_PIXELFORMAT_RGBA32
@@ -67,10 +66,9 @@ static void completeSurfaceDownloads(Fence *self) {
     }
 
     $(download->transferBuffer, unmap);
-    download->transferBuffer = release(download->transferBuffer);
   }
 
-  self->surfaceDownloadsComplete = true;
+  self->surfaceDownloads = release(self->surfaceDownloads);
 }
 
 /**
@@ -80,13 +78,11 @@ static void dealloc(Object *self) {
 
   Fence *this = (Fence *) self;
 
-  if (this->numSurfaceDownloads && !this->surfaceDownloadsComplete) {
+  if (this->surfaceDownloads) {
     GPU_Assert(SDL_WaitForGPUFences(this->device->device, true, &this->fence, 1),
                "SDL_WaitForGPUFences");
     completeSurfaceDownloads(this);
   }
-
-  free(this->surfaceDownloads);
 
   if (this->device) {
     if (this->fence) {
@@ -100,11 +96,10 @@ static void dealloc(Object *self) {
 #pragma mark - Fence
 
 /**
- * @fn Fence *Fence::initWithDevice(Fence *self, RenderDevice *device, SDL_GPUFence *fence, SurfaceDownload *surfaceDownloads, Uint32 numSurfaceDownloads)
+ * @fn Fence *Fence::initWithDevice(Fence *self, RenderDevice *device, SDL_GPUFence *fence, Vector *surfaceDownloads)
  * @memberof Fence
  */
-static Fence *initWithDevice(Fence *self, RenderDevice *device, SDL_GPUFence *fence,
-                             SurfaceDownload *surfaceDownloads, Uint32 numSurfaceDownloads) {
+static Fence *initWithDevice(Fence *self, RenderDevice *device, SDL_GPUFence *fence, Vector *surfaceDownloads) {
 
   assert(device);
   assert(fence);
@@ -113,9 +108,9 @@ static Fence *initWithDevice(Fence *self, RenderDevice *device, SDL_GPUFence *fe
   if (self) {
     self->device = device;
     self->fence = fence;
-    self->numSurfaceDownloads = numSurfaceDownloads;
-    self->surfaceDownloads = surfaceDownloads;
-    self->surfaceDownloadsComplete = numSurfaceDownloads == 0;
+    if (surfaceDownloads) {
+      self->surfaceDownloads = retain(surfaceDownloads);
+    }
   }
 
   return self;
