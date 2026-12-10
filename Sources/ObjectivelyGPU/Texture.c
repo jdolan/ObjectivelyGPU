@@ -284,6 +284,38 @@ static void *downloadPixels(const Texture *self) {
   return pixels;
 }
 
+/**
+ * @fn Fence *Texture::downloadSurfaceAsync(const Texture *self, SDL_Surface *surface)
+ * @memberof Texture
+ */
+static Fence *downloadSurfaceAsync(const Texture *self, SDL_Surface *surface) {
+
+  assert(self);
+  assert(surface);
+
+  CommandBuffer *commands = $(self->device, acquireCommandBuffer);
+  CopyPass *copyPass = $(commands, beginCopyPass);
+
+  $(copyPass, downloadSurface, self, surface);
+  release(copyPass);
+
+  Fence *fence = $(commands, submitAndFence);
+  release(commands);
+
+  return fence;
+}
+
+/**
+ * @fn void Texture::downloadSurface(const Texture *self, SDL_Surface *surface)
+ * @memberof Texture
+ */
+static void downloadSurface(const Texture *self, SDL_Surface *surface) {
+
+  Fence *fence = downloadSurfaceAsync(self, surface);
+  GPU_Assert($(fence, wait), "Fence::wait");
+  release(fence);
+}
+
 #pragma mark - Class lifecycle
 
 /**
@@ -297,6 +329,8 @@ static void initialize(Class *clazz) {
   ((TextureInterface *) clazz->interface)->initWithSurface = initWithSurface;
   ((TextureInterface *) clazz->interface)->setName = setName;
   ((TextureInterface *) clazz->interface)->downloadPixels = downloadPixels;
+  ((TextureInterface *) clazz->interface)->downloadSurface = downloadSurface;
+  ((TextureInterface *) clazz->interface)->downloadSurfaceAsync = downloadSurfaceAsync;
 }
 
 /**

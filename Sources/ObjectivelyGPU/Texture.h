@@ -38,6 +38,7 @@
 typedef struct RenderDevice RenderDevice;
 typedef struct Texture Texture;
 typedef struct TextureInterface TextureInterface;
+typedef struct Fence Fence;
 
 /**
  * @brief An `SDL_GPUTexture` and the metadata describing it.
@@ -193,6 +194,34 @@ struct TextureInterface {
    * @memberof Texture
    */
   void *(*downloadPixels)(const Texture *self);
+
+  /**
+   * @fn void Texture::downloadSurface(const Texture *self, SDL_Surface *surface)
+   * @brief Downloads this texture into an SDL surface and blocks until it completes.
+   * @details Records a surface download, submits it with a fence, and waits for the
+   *   fence before returning. The surface must remain valid and unmodified until
+   *   this method returns. Only 2D 8-bit RGBA/BGRA textures are supported, and the
+   *   surface dimensions must not exceed the texture dimensions.
+   * @param self The Texture.
+   * @param surface The destination surface. Must not be NULL.
+   * @memberof Texture
+   */
+  void (*downloadSurface)(const Texture *self, SDL_Surface *surface);
+
+  /**
+   * @fn Fence *Texture::downloadSurfaceAsync(const Texture *self, SDL_Surface *surface)
+   * @brief Begins downloading this texture into an SDL surface.
+   * @details Returns a fence that completes the download when it signals. The
+   *   surface must remain valid and unmodified until the fence signals. Only 2D
+   *   8-bit RGBA/BGRA textures are supported, and the surface dimensions must not
+   *   exceed the texture dimensions. The returned Fence must be released by the
+   *   caller.
+   * @param self The Texture.
+   * @param surface The destination surface. Must not be NULL.
+   * @return A new Fence, retained. GPU_Asserts on failure.
+   * @memberof Texture
+   */
+  Fence *(*downloadSurfaceAsync)(const Texture *self, SDL_Surface *surface);
 };
 
 /**

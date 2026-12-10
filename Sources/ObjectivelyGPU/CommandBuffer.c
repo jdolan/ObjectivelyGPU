@@ -172,6 +172,7 @@ static bool cancel(CommandBuffer *self) {
   GPU_Assert(ok, "SDL_CancelGPUCommandBuffer");
 
   self->submitted = true;
+  self->surfaceDownloads = release(self->surfaceDownloads);
 
   return ok;
 }
@@ -268,6 +269,7 @@ static bool submit(CommandBuffer *self) {
 
   GPU_Assert(!self->submitted, "command buffer already submitted");
   GPU_Assert(!self->pass, "cannot submit with an open pass");
+  GPU_Assert(!self->surfaceDownloads, "surface downloads require submitAndFence");
 
   const bool ok = SDL_SubmitGPUCommandBuffer(self->commands);
   GPU_Assert(ok, "SDL_SubmitGPUCommandBuffer");
@@ -291,7 +293,11 @@ static Fence *submitAndFence(CommandBuffer *self) {
 
   self->submitted = true;
 
-  return $(alloc(Fence), initWithDevice, self->device, fence);
+  Fence *result = $(alloc(Fence), initWithDevice, self->device, fence, self->surfaceDownloads);
+
+  self->surfaceDownloads = release(self->surfaceDownloads);
+
+  return result;
 }
 
 /**

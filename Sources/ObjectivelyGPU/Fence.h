@@ -24,17 +24,34 @@
 #pragma once
 
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_surface.h>
 
 #include <Objectively/Object.h>
+#include <Objectively/Vector.h>
 
 #include <ObjectivelyGPU/Types.h>
 
 typedef struct RenderDevice RenderDevice;
 typedef struct Fence Fence;
 typedef struct FenceInterface FenceInterface;
+typedef struct TransferBuffer TransferBuffer;
+
+/**
+ * @brief A surface download recorded in a CommandBuffer and completed by its Fence.
+ * @private
+ */
+typedef struct SurfaceDownload {
+  SDL_Surface *surface;
+  SDL_GPUTextureFormat format;
+  Uint32 height;
+  TransferBuffer *transferBuffer;
+  Uint32 width;
+} SurfaceDownload;
 
 /**
  * @brief An `SDL_GPUFence`, signaled once a submitted CommandBuffer's GPU work completes.
+ * @details A fence that owns surface downloads copies them into their destination surfaces before
+ * `query` or `wait` returns true. The caller must keep those surfaces alive until then.
  *
  * Fence owns its underlying `SDL_GPUFence` and releases it in `dealloc`, so a Fence is
  * freed with `release` like any other Objectively object -- e.g. by storing pending
@@ -76,6 +93,12 @@ struct Fence {
    * @private
    */
   RenderDevice *device;
+
+  /**
+   * @brief The SurfaceDownloads to complete when this fence signals, or `NULL` once complete.
+   * @private
+   */
+  Vector *surfaceDownloads;
 };
 
 /**
@@ -89,20 +112,23 @@ struct FenceInterface {
   ObjectInterface objectInterface;
 
   /**
-   * @fn Fence *Fence::initWithDevice(Fence *self, RenderDevice *device, SDL_GPUFence *fence)
+   * @fn Fence *Fence::initWithDevice(Fence *self, RenderDevice *device, SDL_GPUFence *fence, Vector *surfaceDownloads)
    * @brief Initializes this Fence, wrapping an `SDL_GPUFence` returned by `CommandBuffer::submitAndFence`.
    * @details This is the designated initializer.
    * @param self The Fence.
    * @param device The RenderDevice used to query, wait on, and release the fence. Retained.
    * @param fence The `SDL_GPUFence` to wrap. Owned by the returned Fence.
+   * @param surfaceDownloads The SurfaceDownloads to complete when the fence signals, or `NULL`. Retained.
    * @return The initialized Fence, or `NULL` on error.
    * @memberof Fence
    */
-  Fence *(*initWithDevice)(Fence *self, RenderDevice *device, SDL_GPUFence *fence);
+  Fence *(*initWithDevice)(Fence *self, RenderDevice *device, SDL_GPUFence *fence, Vector *surfaceDownloads);
 
   /**
    * @fn bool Fence::query(const Fence *self)
    * @brief Non-blocking query of whether this fence has been signaled.
+   * @details If the fence is signaled, completes any surface downloads recorded in the associated
+   * command buffer before returning.
    * @param self The Fence.
    * @return `true` if signaled (the GPU work it guards has completed); `false` otherwise.
    * @memberof Fence
@@ -112,6 +138,8 @@ struct FenceInterface {
   /**
    * @fn bool Fence::wait(const Fence *self)
    * @brief Blocks the calling thread until this fence is signaled.
+   * @details Completes any surface downloads recorded in the associated command buffer before
+   * returning.
    * @param self The Fence.
    * @return `true` on success, `false` on error.
    * @memberof Fence

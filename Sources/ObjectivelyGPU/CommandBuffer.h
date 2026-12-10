@@ -25,6 +25,7 @@
 
 #include <Objectively/Object.h>
 
+#include <ObjectivelyGPU/Fence.h>
 #include <ObjectivelyGPU/Types.h>
 
 /**
@@ -34,7 +35,6 @@
 
 typedef struct ComputePass ComputePass;
 typedef struct CopyPass CopyPass;
-typedef struct Fence Fence;
 typedef struct Framebuffer Framebuffer;
 typedef struct RenderPass RenderPass;
 typedef struct RenderDevice RenderDevice;
@@ -114,7 +114,15 @@ struct CommandBuffer {
    * @private
    */
   bool submitted;
-  
+
+  /**
+   * @brief The SurfaceDownloads recorded in this command buffer, or `NULL`.
+   * @details Created by the first `CopyPass::downloadSurface`, and handed to the Fence that
+   *   `submitAndFence` returns.
+   * @private
+   */
+  Vector *surfaceDownloads;
+
   /**
    * @brief User data.
    */
@@ -303,7 +311,8 @@ struct CommandBufferInterface {
    * @fn bool CommandBuffer::submit(CommandBuffer *self)
    * @brief Submits this command buffer to the GPU for execution.
    * @details All passes must be released before submitting. The CommandBuffer
-   *   must be released after submission.
+   * must be released after submission. A command buffer containing surface downloads
+   * must use `submitAndFence` instead.
    * @param self The CommandBuffer.
    * @return True on success, false on error.
    * @memberof CommandBuffer

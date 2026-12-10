@@ -28,6 +28,7 @@
 #include "CopyPass.h"
 #include "QueryPool.h"
 #include "RenderDevice.h"
+#include "Texture.h"
 #include "TransferBuffer.h"
 
 #define _Class _CopyPass
@@ -114,6 +115,69 @@ static void downloadQueryResults(const CopyPass *self, QueryPool *pool, Uint32 f
 }
 
 /**
+ * @brief Releases the staging buffer of a SurfaceDownload as it is removed from its Vector.
+ */
+static void releaseSurfaceDownload(ident element) {
+  release(((SurfaceDownload *) element)->transferBuffer);
+}
+
+/**
+ * @fn void CopyPass::downloadSurface(const CopyPass *self, const Texture *texture, SDL_Surface *surface)
+ * @memberof CopyPass
+ */
+static void downloadSurface(const CopyPass *self, const Texture *texture, SDL_Surface *surface) {
+
+  assert(self);
+  assert(texture);
+  assert(surface);
+
+  GPU_Assert(texture->format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM ||
+             texture->format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,
+             "unsupported texture format for surface download");
+  GPU_Assert(texture->type == SDL_GPU_TEXTURETYPE_2D,
+             "surface downloads require a 2D texture");
+  GPU_Assert(surface->w > 0 && surface->h > 0 &&
+             surface->w <= texture->size.w && surface->h <= texture->size.h,
+             "surface dimensions exceed texture dimensions");
+
+  const Uint32 width = (Uint32) surface->w;
+  const Uint32 height = (Uint32) surface->h;
+  const Uint32 size = SDL_CalculateGPUTextureFormatSize(texture->format, width, height, 1);
+
+  TransferBuffer *transferBuffer = $(self->commands->device, createTransferBuffer,
+    &(SDL_GPUTransferBufferCreateInfo) {
+      .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+      .size = size,
+    });
+
+  SDL_DownloadFromGPUTexture(self->pass,
+    &(SDL_GPUTextureRegion) {
+      .texture = texture->texture,
+      .w = width,
+      .h = height,
+      .d = 1,
+    },
+    &(SDL_GPUTextureTransferInfo) {
+      .transfer_buffer = transferBuffer->buffer,
+      .pixels_per_row = width,
+      .rows_per_layer = height,
+    });
+
+  if (self->commands->surfaceDownloads == NULL) {
+    self->commands->surfaceDownloads = $(alloc(Vector), initWithSize, sizeof(SurfaceDownload));
+    self->commands->surfaceDownloads->destroy = releaseSurfaceDownload;
+  }
+
+  $(self->commands->surfaceDownloads, add, &(SurfaceDownload) {
+    .surface = surface,
+    .format = texture->format,
+    .height = height,
+    .transferBuffer = transferBuffer,
+    .width = width,
+  });
+}
+
+/**
  * @fn CopyPass *CopyPass::init(CopyPass *self, CommandBuffer *commands, SDL_GPUCopyPass *pass)
  * @memberof CopyPass
  */
@@ -185,6 +249,7 @@ static void initialize(Class *clazz) {
   ((CopyPassInterface *) clazz->interface)->downloadBuffer = downloadBuffer;
   ((CopyPassInterface *) clazz->interface)->downloadTexture = downloadTexture;
   ((CopyPassInterface *) clazz->interface)->downloadQueryResults = downloadQueryResults;
+  ((CopyPassInterface *) clazz->interface)->downloadSurface = downloadSurface;
   ((CopyPassInterface *) clazz->interface)->init = init;
   ((CopyPassInterface *) clazz->interface)->uploadBuffer = uploadBuffer;
   ((CopyPassInterface *) clazz->interface)->uploadData = uploadData;
