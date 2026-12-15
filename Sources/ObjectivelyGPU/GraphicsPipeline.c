@@ -64,6 +64,16 @@ OBJECTIVELYGPU_EXPORT_DATA const SDL_GPUColorTargetBlendState GPU_BlendStateAddi
   .alpha_blend_op = SDL_GPU_BLENDOP_ADD,
 };
 
+OBJECTIVELYGPU_EXPORT_DATA const SDL_GPUColorTargetBlendState GPU_BlendStateMultiply = {
+  .enable_blend = true,
+  .src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO,
+  .dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR,
+  .color_blend_op = SDL_GPU_BLENDOP_ADD,
+  .src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO,
+  .dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+  .alpha_blend_op = SDL_GPU_BLENDOP_ADD,
+};
+
 OBJECTIVELYGPU_EXPORT_DATA const SDL_GPUGraphicsPipelineCreateInfo GPU_GraphicsPipeline3D = {
   .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
   .rasterizer_state = {

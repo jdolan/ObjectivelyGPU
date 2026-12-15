@@ -160,6 +160,14 @@ OBJECTIVELYGPU_EXPORT const SDL_GPUColorTargetBlendState GPU_BlendStatePremultip
 OBJECTIVELYGPU_EXPORT const SDL_GPUColorTargetBlendState GPU_BlendStateAdditive;
 
 /**
+ * @brief Multiply blending: `src·dst`, a filter that darkens toward the source color.
+ * @details White leaves the destination unchanged and black blackens it. Like additive blending,
+ *   multiplication is commutative, so overlapping draws need no sorting. The destination alpha is
+ *   kept: a filter changes the color of what is there, not how much is there.
+ */
+OBJECTIVELYGPU_EXPORT const SDL_GPUColorTargetBlendState GPU_BlendStateMultiply;
+
+/**
  * @brief 3D world geometry: triangle list, solid fill, back-face culling (CCW front),
  *   depth test and write enabled with `LESS_OR_EQUAL`.
  * @details Fill in `vertex_shader`, `fragment_shader`, `vertex_input_state`, and
