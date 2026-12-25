@@ -197,11 +197,15 @@ static void uploadPixels(Texture *self, const void *pixels, Uint32 size, Uint32 
 #define DDS_PF_FLAGS 80 // four character code
 #define DDS_PF_FOURCC 84
 #define DDS_CAPS 108 // texture | mip map | complex
+#define DDS_CAPS2 112 // 0x200000, a volume
 #define DDS_DXGI_FORMAT 128
 #define DDS_RESOURCE_DIMENSION 132 // 3, 2D
+#define DDS_MISC_FLAG 136 // 4, a cube
 #define DDS_ARRAY_SIZE 140
 #define DDS_DATA 148
 
+#define DDS_CAPS2_VOLUME 0x200000
+#define DDS_MISC_CUBE 4
 #define DDS_DIMENSION_2D 3
 
 /**
@@ -212,6 +216,33 @@ static void uploadPixels(Texture *self, const void *pixels, Uint32 size, Uint32 
 #define DDS_MAX_SIZE 16384
 #define DDS_MAX_LAYERS 2048
 #define DDS_MAX_BYTES (1u << 30)
+
+/**
+ * The DXGI formats that are read, and what they are on the GPU.
+ */
+static const struct {
+  Uint32 dxgi;
+  SDL_GPUTextureFormat format;
+} ddsFormats[] = {
+  { 28, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM },
+  { 29, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB },
+  { 71, SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM },
+  { 72, SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM_SRGB },
+  { 74, SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM },
+  { 75, SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM_SRGB },
+  { 77, SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM },
+  { 78, SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM_SRGB },
+  { 80, SDL_GPU_TEXTUREFORMAT_BC4_R_UNORM },
+  { 83, SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM },
+  { 95, SDL_GPU_TEXTUREFORMAT_BC6H_RGB_UFLOAT },
+  { 96, SDL_GPU_TEXTUREFORMAT_BC6H_RGB_FLOAT },
+  { 98, SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM },
+  { 99, SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB },
+};
+
+static Uint32 get32(const uint8_t *bytes) {
+  return bytes[0] | bytes[1] << 8 | bytes[2] << 16 | (Uint32) bytes[3] << 24;
+}
 
 static void put32(uint8_t *bytes, Uint32 value) {
   bytes[0] = value & 0xff;
@@ -230,6 +261,83 @@ static Uint32 fullChain(Uint32 w, Uint32 h) {
     levels++;
   }
   return levels;
+}
+
+/**
+ * @brief Reads the header of a DDS file that `initWithResource` can load.
+ * @details The file is untrusted. Every field is checked before it is used, and the size of
+ *   the pixels is computed from the header in 64 bits, from sizes already limited so that it
+ *   cannot overflow, and compared with the bytes that are there.
+ * @param bytes The file.
+ * @param length The length of @p bytes.
+ * @param info Receives what to create. Its `usage` is sampling.
+ * @param size Receives the length of the pixels, all layers and levels, which begin at `DDS_DATA`.
+ * @return True if the file is whole and describes a 2D texture or 2D array in a known format.
+ */
+static bool readDDS(const uint8_t *bytes, size_t length, SDL_GPUTextureCreateInfo *info, Uint32 *size) {
+
+  if (bytes == NULL || length < DDS_DATA) {
+    return false;
+  }
+
+  if (get32(bytes) != DDS_MAGIC || get32(bytes + DDS_SIZE) != 124 ||
+      get32(bytes + DDS_PF_SIZE) != 32 || (get32(bytes + DDS_PF_FLAGS) & 0x4) == 0 ||
+      get32(bytes + DDS_PF_FOURCC) != DDS_FOURCC_DX10) {
+    return false;
+  }
+
+  if (get32(bytes + DDS_CAPS2) & DDS_CAPS2_VOLUME || get32(bytes + DDS_MISC_FLAG) & DDS_MISC_CUBE ||
+      get32(bytes + DDS_RESOURCE_DIMENSION) != DDS_DIMENSION_2D) {
+    return false;
+  }
+
+  const Uint32 w = get32(bytes + DDS_WIDTH);
+  const Uint32 h = get32(bytes + DDS_HEIGHT);
+  const Uint32 layers = get32(bytes + DDS_ARRAY_SIZE);
+  const Uint32 levels = get32(bytes + DDS_FLAGS) & 0x20000 ? get32(bytes + DDS_MIP_MAP_COUNT) : 1;
+
+  if (w == 0 || h == 0 || w > DDS_MAX_SIZE || h > DDS_MAX_SIZE) {
+    return false;
+  }
+
+  if (layers == 0 || layers > DDS_MAX_LAYERS || levels == 0 || levels > fullChain(w, h)) {
+    return false;
+  }
+
+  Uint32 i = 0;
+  while (i < SDL_arraysize(ddsFormats) && ddsFormats[i].dxgi != get32(bytes + DDS_DXGI_FORMAT)) {
+    i++;
+  }
+  if (i == SDL_arraysize(ddsFormats)) {
+    return false;
+  }
+
+  const SDL_GPUTextureFormat format = ddsFormats[i].format;
+
+  // Direct3D's rule for level 0 of a block-compressed texture
+  if (isCompressed(format) && (w % 4 || h % 4)) {
+    return false;
+  }
+
+  // a layer is at most 1.4 GiB, so this cannot overflow
+  const uint64_t bytesNeeded = (uint64_t) layers * layerSize(format, w, h, levels);
+  if (bytesNeeded > DDS_MAX_BYTES || length - DDS_DATA < bytesNeeded) {
+    return false;
+  }
+
+  *info = (SDL_GPUTextureCreateInfo) {
+    .type = layers > 1 ? SDL_GPU_TEXTURETYPE_2D_ARRAY : SDL_GPU_TEXTURETYPE_2D,
+    .format = format,
+    .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER,
+    .width = w,
+    .height = h,
+    .layer_count_or_depth = layers,
+    .num_levels = levels,
+    .sample_count = SDL_GPU_SAMPLECOUNT_1,
+  };
+
+  *size = (Uint32) bytesNeeded;
+  return true;
 }
 
 #pragma mark - Compression
@@ -450,6 +558,59 @@ static Texture *initWithDevice(Texture *self, RenderDevice *device, const SDL_GP
 }
 
 /**
+ * @fn Texture *Texture::initWithResource(Texture *self, RenderDevice *device, const Resource *resource)
+ * @memberof Texture
+ */
+static Texture *initWithResource(Texture *self, RenderDevice *device, const Resource *resource) {
+
+  assert(device);
+
+  SDL_GPUTextureCreateInfo info;
+  Uint32 size;
+
+  if (resource == NULL || resource->data == NULL ||
+      !readDDS(resource->data->bytes, resource->data->length, &info, &size) ||
+      !$(device, textureSupportsFormat, info.format, info.type, info.usage)) {
+
+    return release(self);
+  }
+
+  const uint8_t *pixels = resource->data->bytes + DDS_DATA;
+
+  if (isCompressed(info.format)) {
+    // its levels go up with it, in the same layout
+    return $(self, initWithDevice, device, &info, pixels);
+  }
+
+  self = $(self, initWithDevice, device, &info, NULL);
+  if (self) {
+    uploadPixels(self, pixels, size, 0, info.num_levels);
+  }
+
+  return self;
+}
+
+/**
+ * @fn Texture *Texture::initWithResourceName(Texture *self, RenderDevice *device, const char *name)
+ * @memberof Texture
+ */
+static Texture *initWithResourceName(Texture *self, RenderDevice *device, const char *name) {
+
+  assert(name);
+
+  Resource *resource = $$(Resource, resourceWithName, name);
+  if (resource == NULL) {
+    return release(self);
+  }
+
+  self = $(self, initWithResource, device, resource);
+
+  release(resource);
+
+  return self;
+}
+
+/**
  * @fn Texture *Texture::initWithSurface(Texture *self, RenderDevice *device, SDL_Surface *surface, SDL_GPUTextureUsageFlags usage, bool generateMipmaps)
  * @memberof Texture
  */
@@ -614,6 +775,8 @@ static void initialize(Class *clazz) {
 
   ((TextureInterface *) clazz->interface)->compress = compress;
   ((TextureInterface *) clazz->interface)->initWithDevice = initWithDevice;
+  ((TextureInterface *) clazz->interface)->initWithResource = initWithResource;
+  ((TextureInterface *) clazz->interface)->initWithResourceName = initWithResourceName;
   ((TextureInterface *) clazz->interface)->initWithSurface = initWithSurface;
   ((TextureInterface *) clazz->interface)->setName = setName;
   ((TextureInterface *) clazz->interface)->downloadPixels = downloadPixels;

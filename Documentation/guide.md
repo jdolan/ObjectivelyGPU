@@ -56,6 +56,29 @@ fragmentShader = release(fragmentShader);
 
 The underlying SDL handle is always reachable as a field (`vertexBuffer->buffer`, `shader->shader`) for the places SDL still wants one — you get encapsulation without losing access to the metal.
 
+## Compressed textures
+
+A BC7 texture takes a quarter of the memory of RGBA8, and every desktop GPU reads it directly. Compress once, save the file, and load it by name from then on:
+
+```c
+SDL_GPUTextureCreateInfo info = {
+  .type = SDL_GPU_TEXTURETYPE_2D, .format = SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM,
+  .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER, .width = 1024, .height = 1024,
+  .layer_count_or_depth = 1, .num_levels = 11,
+};
+
+// slow, needs no GPU, and is safe on any thread
+Data *dds = $$(Texture, compress, &info, rgbaPixels);
+$(dds, writeToFile, "wall.dds");
+
+Texture *texture = $(alloc(Texture), initWithResourceName, renderDevice, "wall.dds");
+if (texture == NULL) {
+  // the file is missing, wrong, or this GPU cannot sample its format: fall back
+}
+```
+
+`compress` makes the smaller levels itself, because a GPU cannot generate them for a block-compressed format, and the file carries all of them. A size that is not a multiple of 4 is refused. `initWithResource` reads 2D textures and 2D arrays in the formats BC1 through BC7 and RGBA8 from a DDS file with a DX10 header, and treats the file as untrusted: a file that is cut short or lies about its size gives `NULL`. `Texture::initWithDevice` takes the same layout, each layer's levels from large to small, for any block-compressed format.
+
 ## Framebuffers, MSAA, and automatic resolve
 
 A `Framebuffer` bundles one or more color targets, an optional depth target, and a sample count. Create one through the device with a `GPU_FramebufferCreateInfo`, then make it the device's active framebuffer:

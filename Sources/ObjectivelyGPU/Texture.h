@@ -28,6 +28,7 @@
 
 #include <Objectively/Data.h>
 #include <Objectively/Object.h>
+#include <Objectively/Resource.h>
 
 #include <ObjectivelyGPU/Types.h>
 
@@ -158,6 +159,34 @@ struct TextureInterface {
    * @memberof Texture
    */
   Texture *(*initWithDevice)(Texture *self, RenderDevice *device, const SDL_GPUTextureCreateInfo *info, const void *pixels);
+
+  /**
+   * @fn Texture *Texture::initWithResource(Texture *self, RenderDevice *device, const Resource *resource)
+   * @brief Initializes this Texture from a DDS file with a DX10 header, uploading every level.
+   * @details The size, format, layer count and level count come from the file. Only 2D
+   *   textures and 2D arrays are read, in the formats BC1 through BC7 and RGBA8 (UNORM and
+   *   SRGB), and the texture is made for sampling. The file is untrusted: it may be cut
+   *   short, or lie about its size, and every length is checked against the header before
+   *   a byte is read.
+   * @param self The Texture.
+   * @param device The RenderDevice used to create and release the texture.
+   * @param resource The resource to load. Not retained.
+   * @return The initialized Texture, or `NULL` (and @p self is released) if @p resource is
+   *   `NULL`, the file is not valid, or @p device cannot sample its format. The caller falls back.
+   * @memberof Texture
+   */
+  Texture *(*initWithResource)(Texture *self, RenderDevice *device, const Resource *resource);
+
+  /**
+   * @fn Texture *Texture::initWithResourceName(Texture *self, RenderDevice *device, const char *name)
+   * @brief Initializes this Texture from the named resource; see `Texture::initWithResource`.
+   * @param self The Texture.
+   * @param device The RenderDevice used to create and release the texture.
+   * @param name The resource name, searched along the Resource paths.
+   * @return The initialized Texture, or `NULL` (and @p self is released) on failure.
+   * @memberof Texture
+   */
+  Texture *(*initWithResourceName)(Texture *self, RenderDevice *device, const char *name);
 
   /**
    * @fn Texture *Texture::initWithSurface(Texture *self, RenderDevice *device, SDL_Surface *surface, SDL_GPUTextureUsageFlags usage, bool generateMipmaps)
