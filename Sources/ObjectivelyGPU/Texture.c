@@ -25,6 +25,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "bc7enc.h"
 #include "CommandBuffer.h"
 #include "CopyPass.h"
 #include "Fence.h"
@@ -173,6 +174,236 @@ static void uploadPixels(Texture *self, const void *pixels, Uint32 size, Uint32 
   $(commands, submit);
   release(commands);
   SDL_ReleaseGPUTransferBuffer(device, tbuf);
+}
+
+#pragma mark - DDS
+
+/**
+ * The file that `compress` writes and `initWithResource` reads, as a DDS with a DX10 header,
+ * little-endian: the magic, the 124 byte header, the 20 byte DX10 header, and then each
+ * layer's levels from large to small. These are the byte offsets of the fields that matter;
+ * the rest are zero.
+ */
+#define DDS_MAGIC 0x20534444 // "DDS "
+#define DDS_FOURCC_DX10 0x30315844 // "DX10"
+#define DDS_SIZE 4 // 124
+#define DDS_FLAGS 8 // caps | height | width | pixel format | mip map count | linear size
+#define DDS_HEIGHT 12
+#define DDS_WIDTH 16
+#define DDS_LINEAR_SIZE 20 // of level 0, as the flag says
+#define DDS_DEPTH 24
+#define DDS_MIP_MAP_COUNT 28
+#define DDS_PF_SIZE 76 // 32
+#define DDS_PF_FLAGS 80 // four character code
+#define DDS_PF_FOURCC 84
+#define DDS_CAPS 108 // texture | mip map | complex
+#define DDS_DXGI_FORMAT 128
+#define DDS_RESOURCE_DIMENSION 132 // 3, 2D
+#define DDS_ARRAY_SIZE 140
+#define DDS_DATA 148
+
+#define DDS_DIMENSION_2D 3
+
+/**
+ * Limits on what a file may claim, before anything is allocated for it. A file's pixels
+ * must fit the 32 bit sizes of SDL's transfer buffers, and a texture larger than this is
+ * no texture that Quetoo will want.
+ */
+#define DDS_MAX_SIZE 16384
+#define DDS_MAX_LAYERS 2048
+#define DDS_MAX_BYTES (1u << 30)
+
+static void put32(uint8_t *bytes, Uint32 value) {
+  bytes[0] = value & 0xff;
+  bytes[1] = value >> 8 & 0xff;
+  bytes[2] = value >> 16 & 0xff;
+  bytes[3] = value >> 24;
+}
+
+/**
+ * @return The number of levels in a full chain, which ends at 1x1.
+ */
+static Uint32 fullChain(Uint32 w, Uint32 h) {
+
+  Uint32 levels = 1;
+  for (Uint32 size = SDL_max(w, h); size > 1; size >>= 1) {
+    levels++;
+  }
+  return levels;
+}
+
+#pragma mark - Compression
+
+/**
+ * @brief The encoder's settings. Where it gives a choice, it is made here, and the macros are
+ *   for trying the others. Error is weighed in all four channels equally (see `encoderParams`).
+ */
+#ifndef BC7_UBER_LEVEL
+ #define BC7_UBER_LEVEL 0
+#endif
+#ifndef BC7_MAX_PARTITIONS
+ #define BC7_MAX_PARTITIONS BC7ENC_MAX_PARTITIONS1
+#endif
+
+/**
+ * @brief Linear error weights, not perceptual: layers hold normals with height in alpha, and
+ *   specular maps with gloss in alpha, and none of it is a color to the eye.
+ * @details Set by hand, because the header's `inline` initializers have no definition in C
+ *   to link against.
+ */
+static bc7enc_compress_block_params encoderParams(void) {
+
+  return (bc7enc_compress_block_params) {
+    .m_max_partitions_mode = BC7_MAX_PARTITIONS,
+    .m_weights = { 1, 1, 1, 1 },
+    .m_uber_level = BC7_UBER_LEVEL,
+    .m_perceptual = BC7ENC_FALSE,
+    .m_try_least_squares = BC7ENC_TRUE,
+    .m_mode_partition_estimation_filterbank = BC7ENC_TRUE,
+    .m_use_mode5_for_alpha = BC7ENC_TRUE,
+    .m_use_mode7_for_alpha = BC7ENC_TRUE,
+  };
+}
+
+/**
+ * @brief Averages each 2x2 of @p src into @p dst, all four channels in their stored values.
+ * @details Where @p src is odd, or a single texel wide or tall, its last texel stands in for
+ *   the missing one.
+ */
+static void downsample(const uint8_t *src, int sw, int sh, uint8_t *dst, int dw, int dh) {
+
+  for (int y = 0; y < dh; y++) {
+    const uint8_t *row0 = src + 4 * sw * SDL_min(2 * y, sh - 1);
+    const uint8_t *row1 = src + 4 * sw * SDL_min(2 * y + 1, sh - 1);
+
+    for (int x = 0; x < dw; x++) {
+      const int x0 = 4 * SDL_min(2 * x, sw - 1);
+      const int x1 = 4 * SDL_min(2 * x + 1, sw - 1);
+
+      for (int c = 0; c < 4; c++) {
+        *dst++ = (row0[x0 + c] + row0[x1 + c] + row1[x0 + c] + row1[x1 + c] + 2) / 4;
+      }
+    }
+  }
+}
+
+/**
+ * @brief Encodes one row of blocks, the unit that may be spread over threads.
+ * @param level The RGBA8 pixels of a level, @p w by @p h, tightly packed.
+ * @param row The row of blocks, from the top.
+ * @param out Receives the blocks of the row, `ceil(w / 4)` of them.
+ * @details A block that reaches past the level repeats its last row and column.
+ */
+static void compressRow(const uint8_t *level, int w, int h, int row, const bc7enc_compress_block_params *params, uint8_t *out) {
+
+  for (int x = 0; x < w; x += 4, out += BC7ENC_BLOCK_SIZE) {
+
+    uint8_t block[16][4];
+
+    for (int j = 0; j < 4; j++) {
+      for (int i = 0; i < 4; i++) {
+        memcpy(block[j * 4 + i], level + 4 * (w * SDL_min(row * 4 + j, h - 1) + SDL_min(x + i, w - 1)), 4);
+      }
+    }
+
+    bc7enc_compress_block(out, block, params);
+  }
+}
+
+/**
+ * @fn Data *Texture::compress(const SDL_GPUTextureCreateInfo *info, const void *pixels)
+ * @memberof Texture
+ */
+static Data *compress(const SDL_GPUTextureCreateInfo *info, const void *pixels) {
+
+  static Once once;
+  do_once(&once, bc7enc_compress_block_init());
+
+  if (info == NULL || pixels == NULL) {
+    return NULL;
+  }
+
+  if (info->format != SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM &&
+      info->format != SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB) {
+    return NULL;
+  }
+
+  if (info->type != SDL_GPU_TEXTURETYPE_2D && info->type != SDL_GPU_TEXTURETYPE_2D_ARRAY) {
+    return NULL;
+  }
+
+  const Uint32 w = info->width, h = info->height;
+  const Uint32 layers = info->type == SDL_GPU_TEXTURETYPE_2D ? 1 : info->layer_count_or_depth;
+  const Uint32 levels = info->num_levels;
+
+  if (w == 0 || h == 0 || w % 4 || h % 4 || w > DDS_MAX_SIZE || h > DDS_MAX_SIZE) {
+    return NULL;
+  }
+
+  if (layers == 0 || layers > DDS_MAX_LAYERS || levels == 0 || levels > fullChain(w, h)) {
+    return NULL;
+  }
+
+  const uint64_t bytes = DDS_DATA + (uint64_t) layers * layerSize(info->format, w, h, levels);
+  if (bytes > DDS_MAX_BYTES || (uint64_t) layers * w * h * 4 > DDS_MAX_BYTES) {
+    return NULL;
+  }
+
+  uint8_t *file = calloc(1, bytes);
+  uint8_t *chain = malloc(layerSize(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, w, h, levels));
+  if (file == NULL || chain == NULL) {
+    free(file);
+    free(chain);
+    return NULL;
+  }
+
+  put32(file, DDS_MAGIC);
+  put32(file + DDS_SIZE, 124);
+  put32(file + DDS_FLAGS, 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000 | 0x80000);
+  put32(file + DDS_HEIGHT, h);
+  put32(file + DDS_WIDTH, w);
+  put32(file + DDS_LINEAR_SIZE, SDL_CalculateGPUTextureFormatSize(info->format, w, h, 1));
+  put32(file + DDS_DEPTH, 1);
+  put32(file + DDS_MIP_MAP_COUNT, levels);
+  put32(file + DDS_PF_SIZE, 32);
+  put32(file + DDS_PF_FLAGS, 0x4);
+  put32(file + DDS_PF_FOURCC, DDS_FOURCC_DX10);
+  put32(file + DDS_CAPS, 0x1000 | 0x400000 | 0x8);
+  put32(file + DDS_DXGI_FORMAT, info->format == SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM ? 98 : 99);
+  put32(file + DDS_RESOURCE_DIMENSION, DDS_DIMENSION_2D);
+  put32(file + DDS_ARRAY_SIZE, layers);
+
+  const bc7enc_compress_block_params params = encoderParams();
+  uint8_t *out = file + DDS_DATA;
+
+  for (Uint32 layer = 0; layer < layers; layer++) {
+
+    const uint8_t *level = (const uint8_t *) pixels + (size_t) layer * w * h * 4;
+    uint8_t *next = chain;
+
+    for (Uint32 l = 0; l < levels; l++) {
+
+      const int lw = levelSize(w, l), lh = levelSize(h, l);
+
+      if (l) {
+        const uint8_t *above = level;
+        level = next;
+        downsample(above, levelSize(w, l - 1), levelSize(h, l - 1), next, lw, lh);
+        next += 4 * lw * lh;
+      }
+
+      const int blocksPerRow = (lw + 3) / 4;
+      for (int row = 0; row < (lh + 3) / 4; row++) {
+        compressRow(level, lw, lh, row, &params, out + row * blocksPerRow * BC7ENC_BLOCK_SIZE);
+      }
+
+      out += SDL_CalculateGPUTextureFormatSize(info->format, lw, lh, 1);
+    }
+  }
+
+  free(chain);
+
+  return $$(Data, dataWithMemory, file, bytes);
 }
 
 /**
@@ -381,6 +612,7 @@ static void initialize(Class *clazz) {
 
   ((ObjectInterface *) clazz->interface)->dealloc = dealloc;
 
+  ((TextureInterface *) clazz->interface)->compress = compress;
   ((TextureInterface *) clazz->interface)->initWithDevice = initWithDevice;
   ((TextureInterface *) clazz->interface)->initWithSurface = initWithSurface;
   ((TextureInterface *) clazz->interface)->setName = setName;

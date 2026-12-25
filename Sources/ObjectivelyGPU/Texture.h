@@ -26,6 +26,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_surface.h>
 
+#include <Objectively/Data.h>
 #include <Objectively/Object.h>
 
 #include <ObjectivelyGPU/Types.h>
@@ -177,6 +178,29 @@ struct TextureInterface {
    * @memberof Texture
    */
   Texture *(*initWithSurface)(Texture *self, RenderDevice *device, SDL_Surface *surface, SDL_GPUTextureUsageFlags usage, bool generateMipmaps);
+
+  /**
+   * @static
+   * @fn Data *Texture::compress(const SDL_GPUTextureCreateInfo *info, const void *pixels)
+   * @brief Compresses RGBA8 pixels to BC7 and returns them as a DDS file with a DX10 header.
+   * @details Needs no GPU and may be called from any thread, but it is slow, and
+   *   synchronous. The result loads with `Texture::initWithResource`, and its levels are
+   *   the layout that `Texture::initWithDevice` takes for a block-compressed format.
+   *
+   *   The smaller levels are made here, each from the level above it, by averaging every
+   *   2x2 texels of all four channels in their stored values: no gamma, and no
+   *   renormalising of normals, as the GPU's linear blit does it. A level smaller than a
+   *   block is padded by repeating its last row and column. Error is weighed in R, G, B
+   *   and A equally, because layers hold normals with height in alpha, and specular maps
+   *   with gloss in it.
+   * @param info The target. `format` must be `SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM` or its
+   *   `_SRGB`; `type` 2D, or 2D array with `layer_count_or_depth` layers; `num_levels`
+   *   from 1 to the full chain, which ends at 1x1. `width` and `height` MUST be multiples of 4.
+   * @param pixels RGBA8, tightly packed, level 0 only, one layer after another.
+   * @return The file, or `NULL` if @p info is not as above or memory runs out.
+   * @memberof Texture
+   */
+  Data *(*compress)(const SDL_GPUTextureCreateInfo *info, const void *pixels);
 
   /**
    * @fn void Texture::setName(Texture *self, const char *name)
