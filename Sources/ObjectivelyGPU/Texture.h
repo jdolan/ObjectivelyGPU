@@ -29,7 +29,6 @@
 #include <Objectively/Data.h>
 #include <Objectively/Object.h>
 #include <Objectively/Resource.h>
-#include <Objectively/ThreadPool.h>
 
 #include <ObjectivelyGPU/Types.h>
 
@@ -42,6 +41,9 @@ typedef struct RenderDevice RenderDevice;
 typedef struct Texture Texture;
 typedef struct TextureInterface TextureInterface;
 typedef struct Fence Fence;
+
+// Declared, and its header not included: on Windows that brings in <windows.h>, for all who include this one
+typedef struct ThreadPool ThreadPool;
 
 /**
  * @brief An `SDL_GPUTexture` and the metadata describing it.

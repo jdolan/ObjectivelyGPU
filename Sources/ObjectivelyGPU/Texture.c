@@ -25,6 +25,8 @@
 #include <math.h>
 #include <string.h>
 
+#include <Objectively/ThreadPool.h>
+
 #include "bc7enc.h"
 #include "CommandBuffer.h"
 #include "CopyPass.h"
