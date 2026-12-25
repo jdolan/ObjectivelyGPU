@@ -11,7 +11,7 @@ Tagged releases are published on the [GitHub releases page](https://github.com/j
 
 ## Dependencies
 
-* [Objectively](https://github.com/jdolan/Objectively) >= 2.2.0
+* [Objectively](https://github.com/jdolan/Objectively) >= 2.3.0
 * [SDL3](https://github.com/libsdl-org/SDL) >= 3.4.0, from the `ObjectivelyGPU` tag of [jdolan/SDL](https://github.com/jdolan/SDL) for occlusion queries. See "SDL3: the jdolan/SDL fork" below.
 
 ## SDL3: the jdolan/SDL fork
