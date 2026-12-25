@@ -20,6 +20,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\Sources\ObjectivelyGPU.h" />
+    <ClInclude Include="..\Sources\ObjectivelyGPU\bc7enc.h" />
     <ClInclude Include="..\Sources\ObjectivelyGPU\Buffer.h" />
     <ClInclude Include="..\Sources\ObjectivelyGPU\CommandBuffer.h" />
     <ClInclude Include="..\Sources\ObjectivelyGPU\ComputePass.h" />
@@ -40,6 +41,7 @@
     <ClInclude Include="Sources\WindowlyGPU.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\Sources\ObjectivelyGPU\bc7enc.c" />
     <ClCompile Include="..\Sources\ObjectivelyGPU\Buffer.c" />
     <ClCompile Include="..\Sources\ObjectivelyGPU\CommandBuffer.c" />
     <ClCompile Include="..\Sources\ObjectivelyGPU\ComputePass.c" />

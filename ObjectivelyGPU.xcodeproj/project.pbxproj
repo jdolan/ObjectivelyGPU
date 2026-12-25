@@ -36,6 +36,8 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		A7C0DE0000000000000B7E03 /* bc7enc.h in Headers */ = {isa = PBXBuildFile; fileRef = A7C0DE0000000000000B7E01 /* bc7enc.h */; };
+		A7C0DE0000000000000B7E04 /* bc7enc.c in Sources */ = {isa = PBXBuildFile; fileRef = A7C0DE0000000000000B7E02 /* bc7enc.c */; };
 		034285033FECAB2D6BD6AE5B /* ComputePass.h in Headers */ = {isa = PBXBuildFile; fileRef = 09B8DD26CDB7926D89445C91 /* ComputePass.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		17034614E26D4BBCA2806D4B /* TransferBuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = DCDE588CEB8C4ED0A63C96C7 /* TransferBuffer.c */; };
 		2A17F0E01E5CC25A431FFBAD /* CommandBuffer.h in Headers */ = {isa = PBXBuildFile; fileRef = E71C479F7B60345FDDA44201 /* CommandBuffer.h */; settings = {ATTRIBUTES = (Public, ); }; };
@@ -182,6 +184,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A7C0DE0000000000000B7E01 /* bc7enc.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bc7enc.h; sourceTree = "<group>"; };
+		A7C0DE0000000000000B7E02 /* bc7enc.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = bc7enc.c; sourceTree = "<group>"; };
 		09B8DD26CDB7926D89445C91 /* ComputePass.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ComputePass.h; sourceTree = "<group>"; };
 		0F7C26CE48FB43D393B963EA /* Fence.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = Fence.c; sourceTree = "<group>"; };
 		206D63692B601BD90F377BF5 /* RenderPass.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RenderPass.h; sourceTree = "<group>"; };
@@ -340,6 +344,8 @@
 				CEBA3F642FF3211F00758CA6 /* ComputePipeline.h */,
 				CEBA3F742FF330A700758CA6 /* ComputePipeline.c */,
 				338EC7DCAE74C1B8C397D189 /* Config.h */,
+				A7C0DE0000000000000B7E01 /* bc7enc.h */,
+				A7C0DE0000000000000B7E02 /* bc7enc.c */,
 				59334BDAED542AB6DE565EDD /* CopyPass.h */,
 				C862954A9DD435C1FF7CD31D /* CopyPass.c */,
 				B89C52ADCD12486D934D4F78 /* Fence.h */,
@@ -439,6 +445,7 @@
 				034285033FECAB2D6BD6AE5B /* ComputePass.h in Headers */,
 				CEBA3F6D2FF3211F00758CA6 /* ComputePipeline.h in Headers */,
 				6F351DFD232DA78A42D8B494 /* Config.h in Headers */,
+				A7C0DE0000000000000B7E03 /* bc7enc.h in Headers */,
 				DF73824CC25298378B451056 /* CopyPass.h in Headers */,
 				3402D3208D6A4CF886402DD3 /* Fence.h in Headers */,
 				CECF83C72FF03A3500CB0CCA /* Framebuffer.h in Headers */,
@@ -640,6 +647,7 @@
 				CEBA3F722FF3211F00758CA6 /* Shader.c in Sources */,
 				CEBA3F612FF30F1E00758CA6 /* Texture.c in Sources */,
 				17034614E26D4BBCA2806D4B /* TransferBuffer.c in Sources */,
+				A7C0DE0000000000000B7E04 /* bc7enc.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

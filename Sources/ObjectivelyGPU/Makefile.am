@@ -2,7 +2,8 @@ AUTOMAKE_OPTIONS = nostdinc
 AM_CPPFLAGS = -I$(top_srcdir)/Sources -iquote$(top_builddir)/Sources/ObjectivelyGPU
 
 noinst_HEADERS = \
-    Config.h
+    Config.h \
+    bc7enc.h
 
 pkgincludedir = $(includedir)/$(PACKAGE_NAME)
 
@@ -28,6 +29,7 @@ pkginclude_HEADERS = \
 lib_LTLIBRARIES = libObjectivelyGPU.la
 
 libObjectivelyGPU_la_SOURCES = \
+    bc7enc.c \
     Buffer.c \
     CommandBuffer.c \
     ComputePass.c \
