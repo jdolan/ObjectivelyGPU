@@ -140,9 +140,15 @@ struct TextureInterface {
    * @details This is the designated initializer. When @p pixels is non-NULL, a
    *   temporary upload transfer buffer is allocated, @p pixels is copied into it,
    *   a copy pass is recorded and submitted, so the texture is GPU-resident before
-   *   returning. Only mip level 0 is uploaded. The upload size is computed with
-   *   `SDL_CalculateGPUTextureFormatSize`, so block-compressed formats (BCn, ASTC, …)
-   *   are handled correctly; @p pixels must be tightly packed for @p info's format.
+   *   returning. The upload size is computed with `SDL_CalculateGPUTextureFormatSize`, so
+   *   block-compressed formats (BCn, ASTC, …) are handled correctly; @p pixels must be
+   *   tightly packed for @p info's format.
+   *
+   *   For most formats only mip level 0 is uploaded, and the caller generates the rest.
+   *   A block-compressed format cannot be generated on the GPU, so for it @p pixels hold
+   *   every level that `info->num_levels` names: each layer's levels, from large to small,
+   *   one layer after another, the layout of a DDS file. A level is `max(1, size >> level)`
+   *   texels on a side; one smaller than a block is stored as a whole block.
    * @param self The Texture.
    * @param device The RenderDevice used to create and release the texture. Retained.
    * @param info Texture creation parameters (format, type, dimensions, usage, etc.).

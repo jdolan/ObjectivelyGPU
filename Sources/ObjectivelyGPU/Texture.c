@@ -52,13 +52,48 @@ static void dealloc(Object *self) {
 #pragma mark - Texture
 
 /**
- * @brief Uploads @p size bytes of pixel data into mip level 0 of this texture.
+ * @return True if @p format is block-compressed, which the GPU cannot generate mip levels for.
+ * @details SDL has no query for it, but a 4x4 texel region takes sixteen times a texel's bytes
+ *   in any other format, and takes one block, the same as a single texel does, in this one.
+ */
+static bool isCompressed(SDL_GPUTextureFormat format) {
+  return SDL_CalculateGPUTextureFormatSize(format, 4, 4, 1) == SDL_CalculateGPUTextureFormatSize(format, 1, 1, 1);
+}
+
+/**
+ * @return The size of one mip level of @p size texels, never less than a texel.
+ */
+static int levelSize(int size, Uint32 level) {
+  return SDL_max(1, size >> level);
+}
+
+/**
+ * @return The bytes of one layer's @p numLevels levels, packed from large to small.
+ */
+static Uint32 layerSize(SDL_GPUTextureFormat format, int w, int h, Uint32 numLevels) {
+
+  Uint32 size = 0;
+  for (Uint32 level = 0; level < numLevels; level++) {
+    size += SDL_CalculateGPUTextureFormatSize(format, levelSize(w, level), levelSize(h, level), 1);
+  }
+  return size;
+}
+
+/**
+ * @brief Uploads @p size bytes of pixel data into this texture.
  * @details The source data is laid out at @p pixelsPerRow pixels (texels) per row, so
  *   callers can pass strided data (e.g. an `SDL_Surface` with row padding) without first
  *   tightening it. The texture's dimensions and layer count come from its metadata, so
  *   this must be called after `initWithDevice` has populated them.
+ *
+ *   With @p numLevels above 1, @p pixels hold each layer's levels, from large to small, one
+ *   layer after another, and @p pixelsPerRow is ignored: every level is tightly packed. A
+ *   level is uploaded at its true size, even when that is smaller than a block, which
+ *   Vulkan and Metal require. Row and layer strides are left 0, "as the region", which all
+ *   three backends read as tightly packed; Metal reads no stride at all, and Direct3D 12
+ *   repacks to its 256-byte rows itself.
  */
-static void uploadPixels(Texture *self, const void *pixels, Uint32 size, Uint32 pixelsPerRow) {
+static void uploadPixels(Texture *self, const void *pixels, Uint32 size, Uint32 pixelsPerRow, Uint32 numLevels) {
 
   SDL_GPUDevice *device = self->device->device;
 
@@ -104,21 +139,33 @@ static void uploadPixels(Texture *self, const void *pixels, Uint32 size, Uint32 
     const Uint32 layerBytes = size / layers;
 
     for (Uint32 layer = 0; layer < layers; layer++) {
-      $(copyPass, uploadTexture,
-        &(SDL_GPUTextureTransferInfo) {
-          .transfer_buffer = tbuf,
-          .offset = layer * layerBytes,
-          .pixels_per_row = pixelsPerRow,
-          .rows_per_layer = (Uint32) self->size.h,
-        },
-        &(SDL_GPUTextureRegion) {
-          .texture = self->texture,
-          .layer = layer,
-          .w = (Uint32) self->size.w,
-          .h = (Uint32) self->size.h,
-          .d = 1,
-        },
-        false);
+
+      Uint32 offset = layer * layerBytes;
+
+      for (Uint32 level = 0; level < numLevels; level++) {
+
+        const Uint32 w = (Uint32) levelSize(self->size.w, level);
+        const Uint32 h = (Uint32) levelSize(self->size.h, level);
+
+        $(copyPass, uploadTexture,
+          &(SDL_GPUTextureTransferInfo) {
+            .transfer_buffer = tbuf,
+            .offset = offset,
+            .pixels_per_row = numLevels > 1 ? 0 : pixelsPerRow,
+            .rows_per_layer = numLevels > 1 ? 0 : (Uint32) self->size.h,
+          },
+          &(SDL_GPUTextureRegion) {
+            .texture = self->texture,
+            .mip_level = level,
+            .layer = layer,
+            .w = w,
+            .h = h,
+            .d = 1,
+          },
+          false);
+
+        offset += SDL_CalculateGPUTextureFormatSize(self->format, w, h, 1);
+      }
     }
   }
 
@@ -154,8 +201,17 @@ static Texture *initWithDevice(Texture *self, RenderDevice *device, const SDL_GP
     self->sampleCount = info->sample_count;
 
     if (pixels) {
-      const Uint32 size = SDL_CalculateGPUTextureFormatSize(info->format, info->width, info->height, info->layer_count_or_depth);
-      uploadPixels(self, pixels, size, info->width);
+
+      // the GPU cannot make the smaller levels of a block-compressed texture, so they come with it
+      const bool chain = isCompressed(info->format) && info->type != SDL_GPU_TEXTURETYPE_3D;
+      const Uint32 numLevels = chain ? info->num_levels : 1;
+      const Uint32 layers = info->type == SDL_GPU_TEXTURETYPE_3D ? 1 : SDL_max(info->layer_count_or_depth, 1u);
+
+      const Uint32 size = info->type == SDL_GPU_TEXTURETYPE_3D
+        ? SDL_CalculateGPUTextureFormatSize(info->format, info->width, info->height, info->layer_count_or_depth)
+        : layers * layerSize(info->format, self->size.w, self->size.h, numLevels);
+
+      uploadPixels(self, pixels, size, info->width, numLevels);
     }
   }
 
@@ -199,7 +255,7 @@ static Texture *initWithSurface(Texture *self, RenderDevice *device, SDL_Surface
     const Uint32 bytesPerPixel = SDL_BYTESPERPIXEL(rgba->format);
     uploadPixels(self, rgba->pixels,
       (Uint32) rgba->pitch * (Uint32) rgba->h,
-      (Uint32) rgba->pitch / bytesPerPixel);
+      (Uint32) rgba->pitch / bytesPerPixel, 1);
 
     if (generateMipmaps) {
       // Mipmap generation is not a copy-pass operation and must run outside any pass,
