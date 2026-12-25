@@ -67,8 +67,8 @@ SDL_GPUTextureCreateInfo info = {
   .layer_count_or_depth = 1, .num_levels = 11,
 };
 
-// slow, needs no GPU, and is safe on any thread
-Data *dds = $$(Texture, compress, &info, rgbaPixels);
+// slow, needs no GPU, and is safe on any thread; give it a ThreadPool to share the work, or NULL
+Data *dds = $$(Texture, compress, &info, rgbaPixels, threadPool);
 $(dds, writeToFile, "wall.dds");
 
 Texture *texture = $(alloc(Texture), initWithResourceName, renderDevice, "wall.dds");
@@ -77,7 +77,7 @@ if (texture == NULL) {
 }
 ```
 
-`compress` makes the smaller levels itself, because a GPU cannot generate them for a block-compressed format, and the file carries all of them. A size that is not a multiple of 4 is refused. `initWithResource` reads 2D textures and 2D arrays in the formats BC1 through BC7 and RGBA8 from a DDS file with a DX10 header, and treats the file as untrusted: a file that is cut short or lies about its size gives `NULL`. `Texture::initWithDevice` takes the same layout, each layer's levels from large to small, for any block-compressed format.
+`compress` makes the smaller levels itself, because a GPU cannot generate them for a block-compressed format, and the file carries all of them. A size that is not a multiple of 4 is refused. With a `ThreadPool` the caller's thread takes a share of the rows too, and the file is the same, byte for byte, as with `NULL`; `compress` may itself run as a job of that pool. `initWithResource` reads 2D textures and 2D arrays in the formats BC1 through BC7 and RGBA8 from a DDS file with a DX10 header, and treats the file as untrusted: a file that is cut short or lies about its size gives `NULL`. `Texture::initWithDevice` takes the same layout, each layer's levels from large to small, for any block-compressed format.
 
 ## Framebuffers, MSAA, and automatic resolve
 

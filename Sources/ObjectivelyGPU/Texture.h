@@ -29,6 +29,7 @@
 #include <Objectively/Data.h>
 #include <Objectively/Object.h>
 #include <Objectively/Resource.h>
+#include <Objectively/ThreadPool.h>
 
 #include <ObjectivelyGPU/Types.h>
 
@@ -210,10 +211,9 @@ struct TextureInterface {
 
   /**
    * @static
-   * @fn Data *Texture::compress(const SDL_GPUTextureCreateInfo *info, const void *pixels)
+   * @fn Data *Texture::compress(const SDL_GPUTextureCreateInfo *info, const void *pixels, ThreadPool *threadPool)
    * @brief Compresses RGBA8 pixels to BC7 and returns them as a DDS file with a DX10 header.
-   * @details Needs no GPU and may be called from any thread, but it is slow, and
-   *   synchronous. The result loads with `Texture::initWithResource`, and its levels are
+   * @details Needs no GPU and may be called from any thread. It is slow, and synchronous. The result loads with `Texture::initWithResource`, and its levels are
    *   the layout that `Texture::initWithDevice` takes for a block-compressed format.
    *
    *   The smaller levels are made here, each from the level above it, by averaging every
@@ -225,11 +225,18 @@ struct TextureInterface {
    * @param info The target. `format` must be `SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM` or its
    *   `_SRGB`; `type` 2D, or 2D array with `layer_count_or_depth` layers; `num_levels`
    *   from 1 to the full chain, which ends at 1x1. `width` and `height` MUST be multiples of 4.
-   * @param pixels RGBA8, tightly packed, level 0 only, one layer after another.
+   * @param pixels RGBA8, tightly packed, level 0 only, one layer after another. They MUST NOT
+   *   change until `compress` returns.
+   * @param threadPool A ThreadPool to share the encoding with, or `NULL` to do it all on the
+   *   calling thread. The caller's thread takes a share too, and `compress` returns when all of
+   *   it is done, retaining nothing. The file is the same, byte for byte, with any pool and with
+   *   none. A caller MAY run `compress` as a job of the pool that it passes, and from several
+   *   jobs at once: ThreadPool::wait runs a queued job on the thread that waits, so a job that
+   *   waits for its own pool's work does not deadlock.
    * @return The file, or `NULL` if @p info is not as above or memory runs out.
    * @memberof Texture
    */
-  Data *(*compress)(const SDL_GPUTextureCreateInfo *info, const void *pixels);
+  Data *(*compress)(const SDL_GPUTextureCreateInfo *info, const void *pixels, ThreadPool *threadPool);
 
   /**
    * @fn void Texture::setName(Texture *self, const char *name)

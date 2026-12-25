@@ -209,9 +209,8 @@ static void uploadPixels(Texture *self, const void *pixels, Uint32 size, Uint32 
 #define DDS_DIMENSION_2D 3
 
 /**
- * Limits on what a file may claim, before anything is allocated for it. A file's pixels
- * must fit the 32 bit sizes of SDL's transfer buffers, and a texture larger than this is
- * no texture that Quetoo will want.
+ * Limits on what a file may claim, before anything is allocated for it. They keep a small file
+ * from asking for gigabytes, and keep the pixels within the 32 bit sizes of SDL's transfer buffers.
  */
 #define DDS_MAX_SIZE 16384
 #define DDS_MAX_LAYERS 2048
@@ -343,28 +342,21 @@ static bool readDDS(const uint8_t *bytes, size_t length, SDL_GPUTextureCreateInf
 #pragma mark - Compression
 
 /**
- * @brief The encoder's settings. Where it gives a choice, it is made here, and the macros are
- *   for trying the others. Error is weighed in all four channels equally (see `encoderParams`).
- */
-#ifndef BC7_UBER_LEVEL
- #define BC7_UBER_LEVEL 0
-#endif
-#ifndef BC7_MAX_PARTITIONS
- #define BC7_MAX_PARTITIONS BC7ENC_MAX_PARTITIONS1
-#endif
-
-/**
  * @brief Linear error weights, not perceptual: layers hold normals with height in alpha, and
  *   specular maps with gloss in alpha, and none of it is a color to the eye.
  * @details Set by hand, because the header's `inline` initializers have no definition in C
  *   to link against.
+ *
+ *   No partitions, and the fastest search: on a 2048x2048 map with its levels that is 0.12 s
+ *   against 0.75 s with all 64 on a diffuse map, and 0.14 s against 1.5 s on a normal map,
+ *   for 2 to 3 dB of PSNR. The encoder's slower searches add 0.5 dB at most.
  */
 static bc7enc_compress_block_params encoderParams(void) {
 
   return (bc7enc_compress_block_params) {
-    .m_max_partitions_mode = BC7_MAX_PARTITIONS,
+    .m_max_partitions_mode = 0,
     .m_weights = { 1, 1, 1, 1 },
-    .m_uber_level = BC7_UBER_LEVEL,
+    .m_uber_level = 0,
     .m_perceptual = BC7ENC_FALSE,
     .m_try_least_squares = BC7ENC_TRUE,
     .m_mode_partition_estimation_filterbank = BC7ENC_TRUE,
@@ -419,10 +411,48 @@ static void compressRow(const uint8_t *level, int w, int h, int row, const bc7en
 }
 
 /**
- * @fn Data *Texture::compress(const SDL_GPUTextureCreateInfo *info, const void *pixels)
+ * @brief A share of one level's rows of blocks, the unit that a ThreadPool is given.
+ */
+typedef struct {
+  const uint8_t *level;
+  int w, h;
+  int row, rows;
+  const bc7enc_compress_block_params *params;
+  uint8_t *out;
+} CompressJob;
+
+/**
+ * @brief Encodes the rows of one CompressJob. The jobs of a file write to bytes of their own.
+ */
+static void compressRows(const CompressJob *job) {
+
+  const size_t rowBytes = (size_t) ((job->w + 3) / 4) * BC7ENC_BLOCK_SIZE;
+
+  for (int row = 0; row < job->rows; row++) {
+    compressRow(job->level, job->w, job->h, job->row + row, job->params, job->out + row * rowBytes);
+  }
+}
+
+/**
+ * @see ThreadFunction
+ */
+static ident compressJob(Thread *thread) {
+
+  compressRows(thread->data);
+  return NULL;
+}
+
+/**
+ * @brief The rows of blocks in a job. A level of no more rows than this is encoded on the
+ *   calling thread, and needs no job of its own.
+ */
+#define COMPRESS_JOB_ROWS 16
+
+/**
+ * @fn Data *Texture::compress(const SDL_GPUTextureCreateInfo *info, const void *pixels, ThreadPool *threadPool)
  * @memberof Texture
  */
-static Data *compress(const SDL_GPUTextureCreateInfo *info, const void *pixels) {
+static Data *compress(const SDL_GPUTextureCreateInfo *info, const void *pixels, ThreadPool *threadPool) {
 
   static Once once;
   do_once(&once, bc7enc_compress_block_init());
@@ -452,13 +482,19 @@ static Data *compress(const SDL_GPUTextureCreateInfo *info, const void *pixels) 
     return NULL;
   }
 
-  const uint64_t bytes = DDS_DATA + (uint64_t) layers * layerSize(info->format, w, h, levels);
-  if (bytes > DDS_MAX_BYTES || (uint64_t) layers * w * h * 4 > DDS_MAX_BYTES) {
+  const SDL_GPUTextureFormat rgbaFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+  const size_t layerBytes = layerSize(info->format, w, h, levels);
+  const size_t rgbaBytes = (size_t) w * h * 4;
+  const size_t chainBytes = layerSize(rgbaFormat, w, h, levels) - rgbaBytes;
+
+  const uint64_t bytes = DDS_DATA + (uint64_t) layers * layerBytes;
+  if (bytes > DDS_MAX_BYTES || (uint64_t) layers * rgbaBytes > DDS_MAX_BYTES) {
     return NULL;
   }
 
+  // levels 1 and up, of every layer; level 0 is the caller's own pixels
   uint8_t *file = calloc(1, bytes);
-  uint8_t *chain = malloc(layerSize(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, w, h, levels));
+  uint8_t *chain = malloc(SDL_max(layers * chainBytes, 1));
   if (file == NULL || chain == NULL) {
     free(file);
     free(chain);
@@ -481,34 +517,87 @@ static Data *compress(const SDL_GPUTextureCreateInfo *info, const void *pixels) 
   put32(file + DDS_RESOURCE_DIMENSION, DDS_DIMENSION_2D);
   put32(file + DDS_ARRAY_SIZE, layers);
 
-  const bc7enc_compress_block_params params = encoderParams();
-  uint8_t *out = file + DDS_DATA;
-
+  // the smaller levels first, from the one above each, which is cheap beside the encoding
   for (Uint32 layer = 0; layer < layers; layer++) {
 
-    const uint8_t *level = (const uint8_t *) pixels + (size_t) layer * w * h * 4;
-    uint8_t *next = chain;
+    const uint8_t *above = (const uint8_t *) pixels + layer * rgbaBytes;
+    uint8_t *next = chain + layer * chainBytes;
+
+    for (Uint32 l = 1; l < levels; l++) {
+      const int lw = levelSize(w, l), lh = levelSize(h, l);
+      downsample(above, levelSize(w, l - 1), levelSize(h, l - 1), next, lw, lh);
+      above = next;
+      next += 4 * lw * lh;
+    }
+  }
+
+  const bc7enc_compress_block_params params = encoderParams();
+
+  // Then the rows of blocks. A level of more than COMPRESS_JOB_ROWS rows is cut into jobs, which
+  // the pool takes; the small ones are encoded here, meanwhile.
+  size_t numJobs = 0;
+  for (Uint32 l = 0; l < levels; l++) {
+    const int rows = (levelSize(h, l) + 3) / 4;
+    numJobs += rows > COMPRESS_JOB_ROWS ? (rows + COMPRESS_JOB_ROWS - 1) / COMPRESS_JOB_ROWS : 0;
+  }
+  numJobs *= layers;
+
+  CompressJob *jobs = malloc(SDL_max(numJobs, 1) * sizeof(*jobs));
+  ThreadPoolWork **works = threadPool ? malloc(SDL_max(numJobs, 1) * sizeof(*works)) : NULL;
+  if (jobs == NULL || (threadPool && works == NULL)) {
+    free(jobs);
+    free(works);
+    free(file);
+    free(chain);
+    return NULL;
+  }
+
+  size_t job = 0;
+  for (Uint32 layer = 0; layer < layers; layer++) {
+
+    const uint8_t *next = chain + layer * chainBytes;
+    uint8_t *out = file + DDS_DATA + layer * layerBytes;
 
     for (Uint32 l = 0; l < levels; l++) {
 
       const int lw = levelSize(w, l), lh = levelSize(h, l);
+      const int rows = (lh + 3) / 4;
+      const size_t rowBytes = (size_t) ((lw + 3) / 4) * BC7ENC_BLOCK_SIZE;
 
+      const uint8_t *level = l ? next : (const uint8_t *) pixels + layer * rgbaBytes;
+      const CompressJob whole = { level, lw, lh, 0, rows, &params, out };
+
+      if (rows <= COMPRESS_JOB_ROWS) {
+        compressRows(&whole);
+      } else {
+        for (int row = 0; row < rows; row += COMPRESS_JOB_ROWS) {
+          jobs[job] = whole;
+          jobs[job].row = row;
+          jobs[job].rows = SDL_min(COMPRESS_JOB_ROWS, rows - row);
+          jobs[job].out = out + row * rowBytes;
+          if (works) {
+            works[job] = $(threadPool, execute, compressJob, &jobs[job]);
+          } else {
+            compressRows(&jobs[job]);
+          }
+          job++;
+        }
+      }
+
+      out += rowBytes * rows;
       if (l) {
-        const uint8_t *above = level;
-        level = next;
-        downsample(above, levelSize(w, l - 1), levelSize(h, l - 1), next, lw, lh);
         next += 4 * lw * lh;
       }
-
-      const int blocksPerRow = (lw + 3) / 4;
-      for (int row = 0; row < (lh + 3) / 4; row++) {
-        compressRow(level, lw, lh, row, &params, out + row * blocksPerRow * BC7ENC_BLOCK_SIZE);
-      }
-
-      out += SDL_CalculateGPUTextureFormatSize(info->format, lw, lh, 1);
     }
   }
 
+  // wait runs a job that is still queued on this thread, so the caller takes a share too
+  for (size_t i = 0; works && i < job; i++) {
+    $(threadPool, wait, works[i]);
+  }
+
+  free(works);
+  free(jobs);
   free(chain);
 
   return $$(Data, dataWithMemory, file, bytes);
