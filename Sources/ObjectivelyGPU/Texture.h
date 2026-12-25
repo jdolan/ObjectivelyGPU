@@ -213,8 +213,9 @@ struct TextureInterface {
    * @static
    * @fn Data *Texture::compress(const SDL_GPUTextureCreateInfo *info, const void *pixels, ThreadPool *threadPool)
    * @brief Compresses RGBA8 pixels to BC7 and returns them as a DDS file with a DX10 header.
-   * @details Needs no GPU and may be called from any thread. It is slow, and synchronous. The result loads with `Texture::initWithResource`, and its levels are
-   *   the layout that `Texture::initWithDevice` takes for a block-compressed format.
+   * @details Needs no GPU and may be called from any thread. It is slow, and synchronous. The result
+   *   loads with `Texture::initWithResource`, and its levels are in the layout that
+   *   `Texture::initWithDevice` takes for a block-compressed format.
    *
    *   The smaller levels are made here, each from the level above it, by averaging every
    *   2x2 texels of all four channels in their stored values: no gamma, and no
